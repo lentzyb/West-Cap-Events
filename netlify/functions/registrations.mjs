@@ -62,7 +62,7 @@ export default async req => {
         eventName: event.name,
         firstName: clean(body.firstName, 80),
         lastName: clean(body.lastName, 80),
-        nmlsId: internal ? "" : clean(body.nmlsId, 40),
+        nmlsId: clean(body.nmlsId, 40),
         ...(plusOneFirstName ? { plusOneFirstName, plusOneLastName } : {}),
         phone: clean(body.phone, 40),
         email: clean(body.email, 150).toLowerCase(),
@@ -156,3 +156,4 @@ export default async req => {
     return json({ error: "Unable to process registration request.", details: error.message }, 500);
   }
 };
+

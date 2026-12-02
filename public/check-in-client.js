@@ -23,9 +23,47 @@ async function load(){if(busy)return;const current=++generation;$('message').tex
  catch(error){if(!saved||error.status>=400&&error.status<500)throw error;data=saved.data;}
  if(current!==generation)return;rosterData=data;await displayData(data,local);$('message').textContent=saved?(navigator.onLine===false?'Offline attendance: includes changes saved on this device only.':'Attendance loaded. Unsynced entries remain marked until confirmed.'):(data.rows.length?'Attendance updated.':'No matching attendees.');
  }catch(error){if(current===generation)$('message').textContent=error.message;}}
+function setupWalkIn(){
+ const dialog=$('walkInDialog'),form=$('walkInForm');let settings,requestId,saving=false;
+ $('walkIn').onclick=async()=>{
+  $('walkIn').disabled=true;
+  try{
+   settings=await offline.prepared('registration',slug);
+   if(!settings){
+    if(navigator.onLine===false)throw Error('Prepare this device online before registering offline walk-ins.');
+    const r=await fetch('/.netlify/functions/events?slug='+encodeURIComponent(slug),{signal:AbortSignal.timeout(25000)}),body=await r.json();
+    if(!r.ok||!body.event)throw Error('Could not load walk-in settings.');settings={event:body.event,recruiters:[]};
+    if(body.event.questionnaire!=='internal'&&body.event.requiresRecruiter!==false){const r=await fetch('/.netlify/functions/referrers?slug='+encodeURIComponent(slug),{signal:AbortSignal.timeout(25000)}),b=await r.json();if(!r.ok)throw Error('Could not load team members.');settings.recruiters=b.recruiters||[];}
+   }
+   const internal=settings.event.questionnaire==='internal',recruiter=form.elements.recruiterId;
+   form.reset();requestId=crypto.randomUUID();$('walkInMessage').textContent='';
+   form.elements.phone.required=form.elements.nmlsId.required=!internal;
+   recruiter.replaceChildren(new Option('Select team member',''));for(const r of settings.recruiters||[])recruiter.add(new Option(r.name,r.id));
+   recruiter.required=!internal&&settings.event.requiresRecruiter!==false;recruiter.disabled=!recruiter.required;$('walkInRecruiterLabel').hidden=!recruiter.required;
+   for(const [id,name] of [['walkInGuestFirst','plusOneFirstName'],['walkInGuestLast','plusOneLastName']]){$(id).hidden=!internal;form.elements[name].disabled=!internal;}
+   dialog.showModal();form.elements.firstName.focus();
+  }catch(error){$('message').textContent=error.message;}finally{$('walkIn').disabled=false;}
+ };
+ $('walkInCancel').onclick=()=>{if(!saving)dialog.close();};dialog.addEventListener('cancel',e=>{if(saving)e.preventDefault();});
+ form.onsubmit=async e=>{
+  e.preventDefault();if(saving||!form.reportValidity())return;
+  const payload={...Object.fromEntries(new FormData(form).entries()),clientRequestId:requestId};
+  if(Boolean(payload.plusOneFirstName?.trim())!==Boolean(payload.plusOneLastName?.trim())){$('walkInMessage').textContent='Enter both plus-one names, or leave both blank.';return;}
+  saving=true;$('walkInSave').disabled=true;$('walkInCancel').disabled=true;$('walkInMessage').textContent='Saving walk-in…';
+  try{
+   const prepared=await offline.prepared('checkin',slug);
+   if(prepared){await offline.enqueue('registration',slug,payload);$('search').value=[payload.firstName,payload.lastName].join(' ');dialog.close();await load();$('message').textContent='Walk-in saved on this device. Check them in below. Entries sync when connected.';offline.sync();}
+   else{
+    if(navigator.onLine===false)throw Error('Prepare this device online before saving offline walk-ins.');
+    const r=await fetch('/.netlify/functions/registrations?slug='+encodeURIComponent(slug),{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(payload),signal:AbortSignal.timeout(25000)}),b=await r.json();if(!r.ok||!b.ok)throw Error(b.error||'No registration confirmation received. Retry this form.');
+    $('search').value=[payload.firstName,payload.lastName].join(' ');dialog.close();await load();
+   }
+  }catch(error){$('walkInMessage').textContent=error.message;}finally{saving=false;$('walkInSave').disabled=false;$('walkInCancel').disabled=false;}
+ };
+}
 async function start(){const saved=await offline.prepared('checkin',slug);if(!token&&saved)token=saved.token||'';if(!token||!slug){$('message').textContent='Open the private check-in link provided by the event organizer.';$('refresh').disabled=true;$('search').disabled=true;return;}
- $('walkIn').href='/event/'+encodeURIComponent(slug)+'#registration';
- const walkInReady=async()=>{const saved=await offline.prepared('registration',slug);$('walkInHelp').textContent=saved?'Walk-in registration is prepared on this device. Register someone, then return here to check them in.':'Before going offline, click Prepare this device for offline use below to download both walk-in registration and check-in.';};
+ setupWalkIn();
+ const walkInReady=async()=>{const saved=await offline.prepared('registration',slug);$('walkInHelp').textContent=saved?'Walk-in registration is prepared on this device. Use Register a walk-in above to save their details and check them in here.':'Before going offline, click Prepare this device for offline use below to download both walk-in registration and check-in.';};
  await offline.panel($('offlineTools'),'checkin',slug,async()=>{
   const data=await request({},true);
   const response=await fetch('/.netlify/functions/events?slug='+encodeURIComponent(slug),{cache:'no-store',signal:AbortSignal.timeout(25000)}),body=await response.json();
@@ -39,4 +77,5 @@ async function start(){const saved=await offline.prepared('checkin',slug);if(!to
 }
 start().catch(error=>{$('message').textContent=error.message;});
 })();
+
 
